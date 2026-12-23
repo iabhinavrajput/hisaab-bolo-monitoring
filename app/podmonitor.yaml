@@ -1,0 +1,14 @@
+# Prometheus asks every copy of the app by itself, in all environments. Through the Service it
+# would reach one random copy each time.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: hisaab-bolo
+spec:
+  namespaceSelector: { any: true }
+  selector:
+    matchLabels: { app.kubernetes.io/name: hisaab-bolo }
+  podTargetLabels: [track] # canary or stable
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 15s

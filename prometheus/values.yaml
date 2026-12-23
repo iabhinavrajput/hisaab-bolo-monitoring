@@ -1,0 +1,52 @@
+# kube-prometheus-stack, cut down to what one small local cluster needs and can carry.
+
+fullnameOverride: monitoring
+
+defaultRules:
+  create: false # our own few alerts come next; 100 unread ones help nobody
+
+alertmanager:
+  enabled: false # comes with the alerts
+
+# The inside of Kubernetes itself (on EKS most of it is Amazon's job) and the machines.
+kubeApiServer: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeEtcd: { enabled: false }
+kubeProxy: { enabled: false }
+coreDns: { enabled: false }
+nodeExporter: { enabled: false }
+# Kept: the kubelet (memory and CPU of every pod) and kube-state-metrics (restarts, copies).
+
+prometheusOperator:
+  resources: { requests: { cpu: 20m, memory: 48Mi }, limits: { memory: 128Mi } }
+
+kube-state-metrics:
+  fullnameOverride: kube-state-metrics
+  collectors: [deployments, pods, statefulsets, nodes, namespaces]
+  resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 96Mi } }
+
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    retention: 3d
+    retentionSize: 1GB
+    resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 640Mi } }
+    # Read every monitor and rule on the cluster, not only those installed by this chart.
+    podMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+
+grafana:
+  fullnameOverride: grafana
+  admin: # made by scripts/up.sh, kept only in the cluster
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  defaultDashboardsEnabled: false
+  sidecar:
+    dashboards: { enabled: true, label: grafana_dashboard, searchNamespace: monitoring }
+  grafana.ini:
+    analytics: { reporting_enabled: false, check_for_updates: false }
+  resources: { requests: { cpu: 20m, memory: 128Mi }, limits: { memory: 400Mi } }
