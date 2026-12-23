@@ -1,0 +1,161 @@
+{
+  "apiVersion": "monitoring.coreos.com/v1",
+  "kind": "PrometheusRule",
+  "metadata": {
+    "name": "hisaab-bolo"
+  },
+  "spec": {
+    "groups": [
+      {
+        "name": "hisaab-goals",
+        "rules": [
+          {
+            "record": "hisaab:failing:share_5m",
+            "expr": "(sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\",code=~\"5..\"}[5m])) or 0 * sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\"}[5m]))) / (sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\"}[5m])) > 0)"
+          },
+          {
+            "record": "hisaab:failing:share_30m",
+            "expr": "(sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\",code=~\"5..\"}[30m])) or 0 * sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\"}[30m]))) / (sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\"}[30m])) > 0)"
+          },
+          {
+            "record": "hisaab:failing:share_1h",
+            "expr": "(sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\",code=~\"5..\"}[1h])) or 0 * sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\"}[1h]))) / (sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\"}[1h])) > 0)"
+          },
+          {
+            "record": "hisaab:failing:share_6h",
+            "expr": "(sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\",code=~\"5..\"}[6h])) or 0 * sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\"}[6h]))) / (sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\"}[6h])) > 0)"
+          },
+          {
+            "record": "hisaab:slow:share_5m",
+            "expr": "1 - sum by (namespace) (rate(http_request_duration_seconds_bucket{route!=\"/api/health\",le=\"0.3\"}[5m])) / (sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\"}[5m])) > 0)"
+          },
+          {
+            "record": "hisaab:slow:share_30m",
+            "expr": "1 - sum by (namespace) (rate(http_request_duration_seconds_bucket{route!=\"/api/health\",le=\"0.3\"}[30m])) / (sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\"}[30m])) > 0)"
+          },
+          {
+            "record": "hisaab:slow:share_1h",
+            "expr": "1 - sum by (namespace) (rate(http_request_duration_seconds_bucket{route!=\"/api/health\",le=\"0.3\"}[1h])) / (sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\"}[1h])) > 0)"
+          },
+          {
+            "record": "hisaab:slow:share_6h",
+            "expr": "1 - sum by (namespace) (rate(http_request_duration_seconds_bucket{route!=\"/api/health\",le=\"0.3\"}[6h])) / (sum by (namespace) (rate(http_request_duration_seconds_count{route!=\"/api/health\"}[6h])) > 0)"
+          }
+        ]
+      },
+      {
+        "name": "hisaab-alerts",
+        "rules": [
+          {
+            "alert": "HisaabFailingNow",
+            "expr": "hisaab:failing:share_1h > 14.4 * 0.005 and hisaab:failing:share_5m > 14.4 * 0.005 and sum by (namespace) (increase(http_request_duration_seconds_count{route!=\"/api/health\"}[1h])) > 50",
+            "for": "1m",
+            "labels": {
+              "severity": "critical"
+            },
+            "annotations": {
+              "summary": "{{ $value | humanizePercentage }} of requests fail (goal: under 0.5%)",
+              "runbook_url": "https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/requests-failing.md"
+            }
+          },
+          {
+            "alert": "HisaabFailingForHours",
+            "expr": "hisaab:failing:share_6h > 6 * 0.005 and hisaab:failing:share_30m > 6 * 0.005 and sum by (namespace) (increase(http_request_duration_seconds_count{route!=\"/api/health\"}[6h])) > 50",
+            "for": "10m",
+            "labels": {
+              "severity": "warning"
+            },
+            "annotations": {
+              "summary": "{{ $value | humanizePercentage }} of requests fail (goal: under 0.5%)",
+              "runbook_url": "https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/requests-failing.md"
+            }
+          },
+          {
+            "alert": "HisaabSlowNow",
+            "expr": "hisaab:slow:share_1h > 14.4 * 0.05 and hisaab:slow:share_5m > 14.4 * 0.05 and sum by (namespace) (increase(http_request_duration_seconds_count{route!=\"/api/health\"}[1h])) > 50",
+            "for": "1m",
+            "labels": {
+              "severity": "critical"
+            },
+            "annotations": {
+              "summary": "{{ $value | humanizePercentage }} of requests take longer than 0.3 s (goal: under 5%)",
+              "runbook_url": "https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/answers-slow.md"
+            }
+          },
+          {
+            "alert": "HisaabSlowForHours",
+            "expr": "hisaab:slow:share_6h > 6 * 0.05 and hisaab:slow:share_30m > 6 * 0.05 and sum by (namespace) (increase(http_request_duration_seconds_count{route!=\"/api/health\"}[6h])) > 50",
+            "for": "10m",
+            "labels": {
+              "severity": "warning"
+            },
+            "annotations": {
+              "summary": "{{ $value | humanizePercentage }} of requests take longer than 0.3 s (goal: under 5%)",
+              "runbook_url": "https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/answers-slow.md"
+            }
+          },
+          {
+            "alert": "HisaabDown",
+            "expr": "count by (namespace) (last_over_time(kube_pod_container_status_ready{container=\"app\",pod=~\"hisaab-bolo-.*\"}[1h])) unless count by (namespace) (kube_pod_container_status_ready{container=\"app\",pod=~\"hisaab-bolo-.*\"} == 1) and on (namespace) kube_namespace_status_phase{phase=\"Active\"} == 1",
+            "for": "30s",
+            "labels": {
+              "severity": "critical"
+            },
+            "annotations": {
+              "summary": "No copy of the app is ready",
+              "runbook_url": "https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/app-down.md"
+            }
+          },
+          {
+            "alert": "HisaabRestarting",
+            "expr": "sum by (namespace) (increase(kube_pod_container_status_restarts_total{container=\"app\",pod=~\"hisaab-bolo-.*\"}[10m])) > 2.5",
+            "for": "0s",
+            "labels": {
+              "severity": "warning"
+            },
+            "annotations": {
+              "summary": "The app keeps restarting",
+              "runbook_url": "https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/app-down.md"
+            }
+          },
+          {
+            "alert": "HisaabDatabaseQueue",
+            "expr": "sum by (namespace) (hisaab_db_connections{state=\"waiting\"}) > 5",
+            "for": "2m",
+            "labels": {
+              "severity": "warning"
+            },
+            "annotations": {
+              "summary": "{{ $value }} requests wait for a database connection",
+              "runbook_url": "https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/answers-slow.md"
+            }
+          },
+          {
+            "alert": "HisaabNotMeasured",
+            "expr": "up{container=\"app\"} == 0",
+            "for": "3m",
+            "labels": {
+              "severity": "warning"
+            },
+            "annotations": {
+              "summary": "Prometheus cannot read {{ $labels.pod }}: the other alerts are blind there",
+              "runbook_url": "https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/app-down.md"
+            }
+          },
+          {
+            "alert": "KubernetesNotMeasured",
+            "expr": "absent(kube_namespace_status_phase{namespace=\"monitoring\",phase=\"Active\"})",
+            "for": "3m",
+            "labels": {
+              "severity": "warning"
+            },
+            "annotations": {
+              "summary": "kube-state-metrics does not answer: nobody would notice an app that is down",
+              "runbook_url": "https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/app-down.md"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

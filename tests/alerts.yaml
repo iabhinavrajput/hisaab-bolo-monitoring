@@ -1,0 +1,114 @@
+# promtool plays these numbers to the alerts, minute by minute. scripts/lint.sh runs it.
+rule_files: [rules.json]
+evaluation_interval: 1m
+tests:
+  - name: Good traffic is quiet, also with a few failures inside the budget
+    interval: 1m
+    input_series:
+      - { series: 'http_request_duration_seconds_count{namespace="production",route="/api/state",code="200"}', values: '0+1000x420' }
+      - { series: 'http_request_duration_seconds_count{namespace="production",route="/api/state",code="500"}', values: '0+2x420' }
+      - { series: 'http_request_duration_seconds_bucket{namespace="production",route="/api/state",le="0.3"}', values: '0+990x420' }
+    alert_rule_test:
+      - { eval_time: 7h, alertname: HisaabFailingNow, exp_alerts: [] }
+      - { eval_time: 7h, alertname: HisaabFailingForHours, exp_alerts: [] }
+      - { eval_time: 7h, alertname: HisaabSlowNow, exp_alerts: [] }
+      - { eval_time: 7h, alertname: HisaabSlowForHours, exp_alerts: [] }
+
+  - name: One request in ten fails, and only in production
+    interval: 1m
+    input_series:
+      - { series: 'http_request_duration_seconds_count{namespace="production",route="/api/state",code="200"}', values: '0+90x30' }
+      - { series: 'http_request_duration_seconds_count{namespace="production",route="/api/state",code="500"}', values: '0+10x30' }
+      - { series: 'http_request_duration_seconds_count{namespace="staging",route="/api/state",code="200"}', values: '0+100x30' }
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HisaabFailingNow
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: production }
+            exp_annotations:
+              summary: '10% of requests fail (goal: under 0.5%)'
+              runbook_url: https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/requests-failing.md
+
+  - name: Four in a hundred fail for hours; that is a warning, not an emergency
+    interval: 1m
+    input_series:
+      - { series: 'http_request_duration_seconds_count{namespace="production",route="/api/state",code="200"}', values: '0+96x420' }
+      - { series: 'http_request_duration_seconds_count{namespace="production",route="/api/state",code="500"}', values: '0+4x420' }
+    alert_rule_test:
+      - { eval_time: 7h, alertname: HisaabFailingNow, exp_alerts: [] }
+      - eval_time: 7h
+        alertname: HisaabFailingForHours
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: production }
+            exp_annotations:
+              summary: '4% of requests fail (goal: under 0.5%)'
+              runbook_url: https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/requests-failing.md
+
+  - name: Failing health checks do not count as visitors
+    interval: 1m
+    input_series:
+      - { series: 'http_request_duration_seconds_count{namespace="production",route="/api/state",code="200"}', values: '0+100x30' }
+      - { series: 'http_request_duration_seconds_count{namespace="production",route="/api/health",code="503"}', values: '0+100x30' }
+    alert_rule_test:
+      - { eval_time: 20m, alertname: HisaabFailingNow, exp_alerts: [] }
+
+  - name: One failure among a handful of visitors wakes nobody
+    interval: 1m
+    input_series:
+      - { series: 'http_request_duration_seconds_count{namespace="production",route="/api/state",code="200"}', values: '0 1 2 3 4 5 5 5 5 5 5' }
+      - { series: 'http_request_duration_seconds_count{namespace="production",route="/api/state",code="500"}', values: '0 0 1 1 2 2 2 2 2 2 2' }
+    alert_rule_test:
+      - { eval_time: 6m, alertname: HisaabFailingNow, exp_alerts: [] }
+
+  - name: Nearly every answer is slow
+    interval: 1m
+    input_series:
+      - { series: 'http_request_duration_seconds_count{namespace="production",route="/api/state",code="200"}', values: '0+100x30' }
+      - { series: 'http_request_duration_seconds_bucket{namespace="production",route="/api/state",le="0.3"}', values: '0+20x30' }
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HisaabSlowNow
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: production }
+            exp_annotations:
+              summary: '80% of requests take longer than 0.3 s (goal: under 5%)'
+              runbook_url: https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/answers-slow.md
+
+  - name: Down means no copy at all, whether it is not ready or not there
+    interval: 30s
+    input_series:
+      - { series: 'kube_pod_container_status_ready{namespace="production",container="app",pod="hisaab-bolo-1"}', values: '1x5 0x20' }
+      - { series: 'kube_pod_container_status_ready{namespace="staging",container="app",pod="hisaab-bolo-1"}', values: '1x5 _x20' }
+      - { series: 'kube_namespace_status_phase{namespace="production",phase="Active"}', values: '1x25' }
+      - { series: 'kube_namespace_status_phase{namespace="staging",phase="Active"}', values: '1x25' }
+      - { series: 'kube_namespace_status_phase{namespace="dev",phase="Active"}', values: '1x25' }
+      # An environment that was removed on purpose
+      - { series: 'kube_pod_container_status_ready{namespace="old",container="app",pod="hisaab-bolo-1"}', values: '1x5 _x20' }
+      - { series: 'kube_namespace_status_phase{namespace="old",phase="Active"}', values: '1x5 _x20' }
+      - { series: 'kube_pod_container_status_ready{namespace="dev",container="app",pod="hisaab-bolo-1"}', values: '0x25' }
+      - { series: 'kube_pod_container_status_ready{namespace="dev",container="app",pod="hisaab-bolo-2"}', values: '1x25' }
+    alert_rule_test:
+      - { eval_time: 2m, alertname: HisaabDown, exp_alerts: [] }
+      - eval_time: 10m
+        alertname: HisaabDown
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: production }
+            exp_annotations: &down
+              summary: No copy of the app is ready
+              runbook_url: https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/app-down.md
+          - exp_labels: { severity: critical, namespace: staging }
+            exp_annotations: *down
+
+  - name: Without kube-state-metrics nobody would see that the app is down
+    interval: 1m
+    input_series:
+      - { series: 'kube_namespace_status_phase{namespace="monitoring",phase="Active"}', values: '1x5 _x20' }
+    alert_rule_test:
+      - { eval_time: 5m, alertname: KubernetesNotMeasured, exp_alerts: [] }
+      - eval_time: 20m
+        alertname: KubernetesNotMeasured
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: monitoring, phase: Active }
+            exp_annotations:
+              summary: 'kube-state-metrics does not answer: nobody would notice an app that is down'
+              runbook_url: https://github.com/iabhinavrajput/hisaab-bolo-monitoring/blob/main/runbooks/app-down.md
