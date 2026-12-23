@@ -2,43 +2,41 @@
 
 Monitoring and reliability setup for [hisaab-bolo](https://github.com/iabhinavrajput/hisaab-bolo) on Kubernetes: metrics, logs, alerts, load tests and practised failures.
 
-**Status: work in progress.** It runs on the cluster from [hisaab-bolo-platform](https://github.com/iabhinavrajput/hisaab-bolo-platform). The checklist below shows what works today.
+It runs on the local cluster from [hisaab-bolo-platform](https://github.com/iabhinavrajput/hisaab-bolo-platform).
 
-## Planned architecture
+| Broken on purpose, with visitors on the app | What they noticed |
+|---|---|
+| [One copy crashed](incidents/2026-12-24-app-crashed.md) | 1 of 901 requests failed; two copies again after 4 s |
+| [The database stopped](incidents/2026-12-24-database-stopped.md) | Every request failed until it was back. Slack message after 62 s, app ready 3 s after the database started, no saved entry lost |
+| Traffic was raised step by step | The goals hold up to 600 requests per second. At 800 answers get slow, and still none fails |
+
+## How it fits together
 
 ```mermaid
 flowchart LR
   App[hisaab-bolo pods] -- metrics --> P[Prometheus]
-  App -- logs --> L[Loki]
+  App -- logs --> Y[Alloy] --> L[Loki]
   P --> G[Grafana dashboards]
   L --> G
   P --> A[Alertmanager] --> S[Slack]
   K[k6 load tests] --> App
 ```
 
-## Progress
-
-- [x] `/metrics` endpoint in the app
-- [x] Prometheus and Grafana on the cluster
-- [ ] Loki for the logs
-- [x] Two SLOs, availability and response time, with alerts for Slack
-- [ ] k6 load tests
-- [ ] Failure tests: stop a pod, stop the database
-- [x] A runbook for every alert
-- [ ] An incident report for each failure test, with detection and recovery times
-
 ## Run it
 
 Needs the local cluster of [hisaab-bolo-platform](https://github.com/iabhinavrajput/hisaab-bolo-platform) with the app on it.
 
 ```bash
-scripts/up.sh             # Prometheus, Alertmanager and Grafana; prints how to open them
-scripts/check.py          # is it telling the truth? (needs some traffic)
+scripts/up.sh             # Prometheus, Alertmanager, Loki and Grafana; prints how to open them
+scripts/check.py          # is it telling the truth?
 scripts/slack.sh          # once: connect the alerts to a Slack channel
 scripts/check-alerts.py   # stop the app for real: does the message arrive, and "Solved" after it?
+scripts/load.py           # how much traffic can the app take and keep its goals?
+scripts/break.py crash    # one copy ends without a warning
+scripts/break.py database # the database stops until the alert is in Slack
 ```
 
-`scripts/check.py` does not only ask whether Prometheus runs. It sends exactly 200 requests and expects exactly 200 to be counted, and it runs every query of the dashboard, because a misspelled metric gives an empty panel and no error.
+`scripts/check.py` does not only ask whether Prometheus runs. It sends exactly 200 requests and expects exactly 200 to be counted, and it runs every query of the dashboard, because a misspelled metric gives an empty panel and no error. It also looks for the logs of every copy.
 
 | Choice | Why |
 |---|---|
@@ -48,7 +46,21 @@ scripts/check-alerts.py   # stop the app for real: does the message arrive, and 
 | Health checks left out of the error rate | Kubernetes asks every few seconds, and that would make a bad day look good. |
 | 95% and 99% answer times, no average | An average hides the slow requests. |
 | The dashboard comes from a short script | Its queries can be read and reviewed. |
-| The standard chart with most of it switched off | It fits next to the app on a 4 GB Docker machine: about 600 MB in all. |
+| The standard chart with most of it switched off | Everything together, logs included, uses about 850 MB. The local cluster needs a Docker machine with 6 GB. |
+
+## Load test
+
+`scripts/load.py` raises the traffic every 12 seconds. One in five requests saves an entry.
+
+| Requests per second | Failed | 95% answered within |
+|---|---|---|
+| 100 | 0 | 4 ms |
+| 200 | 0 | 27 ms |
+| 400 | 0 | 257 ms |
+| 600 | 0 | 102 ms |
+| 800 asked, 728 answered | 0 | 754 ms |
+
+All 6,563 entries that were confirmed as saved were in the database. These are the numbers of one laptop, where app, database, monitoring and the load generator share two processors, and they move from run to run: another run answered 400 per second within 5 ms. They show where it bends, not what a real server can do.
 
 ## Goals and alerts
 
@@ -73,6 +85,20 @@ Nobody is called for a single error. An alert comes when the budget is being use
 - The Slack link is a password. It is typed into `scripts/slack.sh` and kept only in the cluster.
 - Prometheus keeps 3 days of data here, enough for the alerts. A report about 30 days would need more storage.
 
+## Incidents
+
+| Report | |
+|---|---|
+| [The database stopped](incidents/2026-12-24-database-stopped.md) | Practised |
+| [One copy of the app crashed](incidents/2026-12-24-app-crashed.md) | Practised |
+| [An outage that nobody was told about](incidents/2026-12-24-alerts-were-blind.md) | Real: found by testing the alerts |
+
+## What is not here
+
+- A second copy of Prometheus, Loki or Alertmanager: on one laptop they would fail together.
+- Traces. The app is one program with one database; its logs and numbers show where the time goes.
+- Alerts when the whole cluster is gone. That needs something outside of it.
+
 ## Tools
 
-Prometheus, Grafana, Loki, Alertmanager, k6
+Prometheus, Alertmanager, Grafana, Loki, Alloy, k6

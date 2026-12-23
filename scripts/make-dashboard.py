@@ -57,6 +57,13 @@ def main():
             'targets': [{'refId': chr(65 + n), 'expr': q, 'legendFormat': legend} for n, (q, legend) in enumerate(queries)],
         })
         x += width
+    panels.append({
+        'id': len(panels) + 1, 'type': 'logs', 'title': 'Errors and warnings in the logs', 'description': 'Of the app and its database.',
+        'gridPos': {'x': 0, 'y': y + 8, 'w': 24, 'h': 9},
+        'datasource': {'type': 'loki', 'uid': 'loki'},
+        'options': {'showTime': True, 'wrapLogMessage': True, 'sortOrder': 'Descending'},
+        'targets': [{'refId': 'A', 'expr': '{namespace="$namespace"} |~ "(?i)error|fail|dropped|fatal|not reachable"'}],
+    })
     dashboard = {
         'uid': 'hisaab', 'title': 'hisaab-bolo', 'schemaVersion': 39, 'refresh': '15s', 'editable': False,
         'time': {'from': 'now-30m', 'to': 'now'},

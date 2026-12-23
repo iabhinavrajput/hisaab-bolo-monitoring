@@ -19,7 +19,7 @@ kubectl --context kind-hisaab -n $NS get events --sort-by=.lastTimestamp | tail 
 | `ImagePullBackOff` | Wrong image name, or the registry cannot be reached | Compare `image` in `envs/$NS.yaml` with the published images |
 | `OOMKilled` in `describe pod` | More than 256 MB of memory | Look at "Memory per copy" in Grafana: a sudden step is a new version, a slope is a leak |
 | `Pending` | No machine has room | `kubectl describe pod` names what is missing |
-| `Running`, but `0/1` | The app runs and does not answer | Its logs; then the database: `kubectl -n $NS get pod postgres-0` |
+| `Running`, but `0/1` | The app runs, but most likely its database does not | "Errors and warnings in the logs" at the end of the dashboard says `Database not reachable`? Then `kubectl -n $NS get statefulset,pod`, and start `postgres` again |
 | All `Running` and ready, only `HisaabNotMeasured` | The metrics port cannot be reached | The app works. Repair it the same day, as the other alerts see nothing there |
 | `KubernetesNotMeasured` | kube-state-metrics stopped | Look at the pods yourself, then at `kubectl -n monitoring get pods`; `scripts/up.sh` puts it back |
 

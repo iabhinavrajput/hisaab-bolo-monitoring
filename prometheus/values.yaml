@@ -76,6 +76,8 @@ grafana:
     userKey: admin-user
     passwordKey: admin-password
   defaultDashboardsEnabled: false
+  additionalDataSources:
+    - { name: Loki, uid: loki, type: loki, access: proxy, url: "http://loki:3100" }
   sidecar:
     dashboards: { enabled: true, label: grafana_dashboard, searchNamespace: monitoring }
   grafana.ini:
