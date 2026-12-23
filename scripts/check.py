@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Is the monitoring telling the truth?  scripts/check.py [namespace]
+"""Is the monitoring telling the truth?  scripts/check.py [environment]
 
 1. Prometheus reads every running copy of the app.
 2. It counts right: we send an exact number of requests and look for exactly that many.
@@ -9,6 +9,7 @@ Needs some traffic in the namespace, for example dev/load.yaml of hisaab-bolo-pl
 """
 import base64
 import json
+import math
 import pathlib
 import subprocess
 import sys
@@ -16,7 +17,11 @@ import time
 import urllib.parse
 import urllib.request
 
-NS = sys.argv[1] if len(sys.argv) > 1 else 'hisaab-local'
+ENVIRONMENTS = ('hisaab-local', 'dev', 'staging', 'production')
+# Only a known name goes into the commands below, never the text that was typed.
+NS = next((e for e in ENVIRONMENTS if e == (sys.argv[1] if len(sys.argv) > 1 else ENVIRONMENTS[0])), None)
+if NS is None:
+    sys.exit(f'Choose one of: {", ".join(ENVIRONMENTS)}')
 SENT = 200
 
 
@@ -81,7 +86,7 @@ for panel in dashboard['panels']:
     for target in panel['targets']:
         query = target['expr'].replace('$namespace', NS).replace('$__rate_interval', '1m')
         values = [float(r['value'][1]) for r in ask(query)]
-        if not values or any(v != v for v in values):  # v != v: "not a number"
+        if not values or any(math.isnan(v) for v in values):
             empty.append(f'{panel["title"]}: {query}')
 report(not empty, f'{len(dashboard["panels"]) - len(empty)} of {len(dashboard["panels"])} panels have data')
 for line in empty:
@@ -92,10 +97,10 @@ login = base64.b64encode(b':'.join(base64.b64decode(secret[k]) for k in ('admin-
 # Port 0: any free one. kubectl prints which it took.
 tunnel = subprocess.Popen(['kubectl', '--context', 'kind-hisaab', '-n', 'monitoring', 'port-forward', 'service/grafana', ':80'], stdout=subprocess.PIPE, text=True)
 try:
-    address = tunnel.stdout.readline().split(' -> ')[0].replace('Forwarding from ', 'http://')
+    port = int(tunnel.stdout.readline().split(' -> ')[0].rsplit(':', 1)[1])  # "Forwarding from 127.0.0.1:54321 -> 3000"
 
     def grafana(path):
-        request = urllib.request.Request(address + path, headers={'Authorization': 'Basic ' + login})
+        request = urllib.request.Request(f'http://127.0.0.1:{port}{path}', headers={'Authorization': 'Basic ' + login})
         return json.loads(urllib.request.urlopen(request, timeout=15).read())
 
     report(grafana('/api/dashboards/uid/hisaab')['dashboard']['panels'] == dashboard['panels'], 'Grafana shows the dashboard of this folder')
