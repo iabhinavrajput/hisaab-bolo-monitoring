@@ -3,10 +3,38 @@
 fullnameOverride: monitoring
 
 defaultRules:
-  create: false # our own few alerts come next; 100 unread ones help nobody
+  create: false # we have a few of our own (scripts/make-alerts.py); 100 unread ones help nobody
 
 alertmanager:
-  enabled: false # comes with the alerts
+  alertmanagerSpec:
+    secrets: [slack-webhook] # the link is a password: scripts/slack.sh puts it only into the cluster
+    resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 96Mi } }
+  config:
+    route:
+      receiver: slack
+      group_by: [namespace, alertname]
+      group_wait: 10s # what fails together arrives as one message
+      group_interval: 1m
+      repeat_interval: 4h
+      routes: [] # not the chart's own route for an alert that we do not have
+    inhibit_rules: # one problem, one message
+      - source_matchers: [alertname = HisaabDown]
+        target_matchers: [alertname != HisaabDown]
+        equal: [namespace]
+      - source_matchers: [alertname =~ "Hisaab.*Now"]
+        target_matchers: [alertname =~ "Hisaab.*ForHours"]
+        equal: [namespace]
+    receivers:
+      - name: slack
+        slack_configs:
+          - api_url_file: /etc/alertmanager/secrets/slack-webhook/url
+            send_resolved: true
+            color: '{{ if eq .Status "resolved" }}good{{ else if eq .CommonLabels.severity "critical" }}danger{{ else }}warning{{ end }}'
+            title: '{{ if eq .Status "resolved" }}Solved{{ else }}{{ .CommonLabels.severity | title }}{{ end }}: {{ .CommonLabels.alertname }} in {{ .CommonLabels.namespace }}'
+            title_link: '{{ .CommonAnnotations.runbook_url }}'
+            # "Solved" must not repeat the problem as if it were still there
+            text: '{{ if eq .Status "resolved" }}{{ range .Alerts }}It is over. The alert lasted {{ .EndsAt.Sub .StartsAt }}.{{ "\n" }}{{ end }}{{ else }}{{ range .Alerts }}{{ .Annotations.summary }}{{ "\n" }}{{ end }}What to do: {{ .CommonAnnotations.runbook_url }}{{ end }}'
+            footer: ''
 
 # The inside of Kubernetes itself (on EKS most of it is Amazon's job) and the machines.
 kubeApiServer: { enabled: false }
@@ -30,6 +58,9 @@ prometheus:
   prometheusSpec:
     scrapeInterval: 15s
     evaluationInterval: 15s
+    # How long a last reading counts when no new one comes. After a sudden restart the default of
+    # five minutes kept pods "ready" that were long gone, and an outage was not noticed.
+    query: { lookbackDelta: 1m }
     retention: 3d
     retentionSize: 1GB
     resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 640Mi } }
