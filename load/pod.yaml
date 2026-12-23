@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Pod
+metadata: { name: k6, labels: { app: k6 } }
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: { runAsNonRoot: true, runAsUser: 12345, seccompProfile: { type: RuntimeDefault } }
+  containers:
+    - name: k6
+      image: grafana/k6@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276 # 2.4.0
+      args: [run, --quiet, --no-usage-report, /load/load.js]
+      env:
+        - { name: STEPS, value: "$STEPS" }
+        - { name: SECONDS, value: "$SECONDS" }
+      resources: { requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 16Mi }, limits: { memory: 512Mi, ephemeral-storage: 64Mi } }
+      securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+      volumeMounts: [{ name: load, mountPath: /load }]
+  volumes:
+    - name: load
+      configMap: { name: k6 }

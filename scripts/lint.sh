@@ -9,6 +9,7 @@ KUBECONFORM=ghcr.io/yannh/kubeconform@sha256:85dbef6b4b312b99133decc9c6fc9495e9f
 SHELLCHECK=koalaman/shellcheck@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d # 0.11.0
 PROMETHEUS=prom/prometheus@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c # 3.17.0
 ALERTMANAGER=prom/alertmanager@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36 # 0.35.1
+ALLOY_IMAGE=grafana/alloy@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74 # 1.23.0
 CRDS=https://raw.githubusercontent.com/datreeio/CRDs-catalog/949aa8790a8382b195262b7b0655f7c91989fb62
 conform() {
   docker run --rm -i "$KUBECONFORM" -strict -summary -kubernetes-version 1.35.0 -schema-location default \
@@ -47,6 +48,19 @@ VERSION=$(sed -n 's/^VERSION=.*@//p' scripts/up.sh)
 docker run --rm -v "$PWD:/repo:ro" -w /repo "$HELM" template monitoring "$CHART@$VERSION" -n monitoring \
   --kube-version 1.35.0 -f prometheus/values.yaml > "$OUT/chart.yaml"
 conform < "$OUT/chart.yaml"
+for pair in LOKI:loki ALLOY:alloy; do
+  name=${pair#*:}
+  chart=$(sed -n "s/^${pair%:*}=\\([^ ]*\\).*/\\1/p" scripts/up.sh)
+  docker run --rm -v "$PWD:/repo:ro" -w /repo "$HELM" template "$name" "$chart" -n monitoring \
+    --kube-version 1.35.0 -f "logs/$name.yaml" > "$OUT/$name.yaml"
+  conform < "$OUT/$name.yaml"
+done
+conform < load/pod.yaml
+
+echo "== Alloy accepts its settings"
+sed -n '/^  config.alloy: |-*$/,/^---/p' "$OUT/alloy.yaml" | sed -e 1d -e '/^---/d' -e 's/^    //' > "$OUT/config.alloy"
+[[ -s $OUT/config.alloy ]]
+docker run --rm -v "$OUT:/t:ro" "$ALLOY_IMAGE" validate /t/config.alloy
 
 echo "== Alertmanager accepts its settings"
 sed -n 's/^ *alertmanager\.yaml: *"\(.*\)"$/\1/p' "$OUT/chart.yaml" | base64 -d > "$OUT/alertmanager.yaml"

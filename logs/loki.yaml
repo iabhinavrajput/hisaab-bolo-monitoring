@@ -1,0 +1,29 @@
+# Loki keeps the logs. One copy with its files on a local disk: enough for one small cluster.
+# On AWS the files belong in S3, and the caches switched off below start to be worth their memory.
+fullnameOverride: loki
+deploymentMode: Monolithic
+loki:
+  auth_enabled: false # one team, and no way in from outside the cluster
+  commonConfig: { replication_factor: 1 }
+  storage: { type: filesystem }
+  schemaConfig:
+    configs:
+      - { from: "2026-01-01", store: tsdb, object_store: filesystem, schema: v13, index: { prefix: index_, period: 24h } }
+  limits_config: { retention_period: 72h } # as long as Prometheus keeps its numbers
+  compactor: { retention_enabled: true, delete_request_store: filesystem } # without this nothing is ever deleted
+  analytics: { reporting_enabled: false }
+singleBinary:
+  replicas: 1
+  sidecar: false
+  persistence: { size: 2Gi }
+  resources: { requests: { cpu: 20m, memory: 128Mi }, limits: { memory: 384Mi } }
+# The parts of a large Loki
+read: { replicas: 0 }
+write: { replicas: 0 }
+backend: { replicas: 0 }
+gateway: { enabled: false }
+chunksCache: { enabled: false }
+resultsCache: { enabled: false }
+lokiCanary: { enabled: false }
+test: { enabled: false }
+ruler: { enabled: false }

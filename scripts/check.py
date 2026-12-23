@@ -4,8 +4,9 @@
 1. Prometheus reads every running copy of the app.
 2. It counts right: we send an exact number of requests and look for exactly that many.
 3. Every panel of the dashboard has data (a misspelled metric name gives an empty panel, no error).
-4. Grafana shows the dashboard and reaches Prometheus.
-Needs some traffic in the namespace, for example dev/load.yaml of hisaab-bolo-platform.
+4. Loki has the logs of every copy.
+5. Grafana shows the dashboard and reaches Prometheus and Loki.
+In hisaab-local it brings its own traffic. The other environments need some visitors for step 3.
 """
 import base64
 import json
@@ -14,8 +15,10 @@ import pathlib
 import subprocess
 import sys
 import time
-import urllib.parse
 import urllib.request
+
+import traffic
+from cluster import ask, ask_logs, kubectl, number, wait_for
 
 ENVIRONMENTS = ('hisaab-local', 'dev', 'staging', 'production')
 # Only a known name goes into the commands below, never the text that was typed.
@@ -23,29 +26,6 @@ NS = next((e for e in ENVIRONMENTS if e == (sys.argv[1] if len(sys.argv) > 1 els
 if NS is None:
     sys.exit(f'Choose one of: {", ".join(ENVIRONMENTS)}')
 SENT = 200
-
-
-def kubectl(*args):
-    return subprocess.run(['kubectl', '--context', 'kind-hisaab', *args], check=True, capture_output=True, text=True, timeout=60).stdout
-
-
-def ask(query):
-    path = '/api/v1/namespaces/monitoring/services/monitoring-prometheus:http-web/proxy/api/v1/query?'
-    return json.loads(kubectl('get', '--raw', path + urllib.parse.urlencode({'query': query})))['data']['result']
-
-
-def number(query):
-    found = ask(query)
-    return float(found[0]['value'][1]) if found else 0.0
-
-
-def wait_for(check, seconds):
-    end = time.time() + seconds
-    while True:
-        value = check()
-        if value or time.time() > end:
-            return value
-        time.sleep(3)
 
 
 failed = False
@@ -61,6 +41,10 @@ pods = kubectl('-n', NS, 'get', 'pods', '-l', 'app.kubernetes.io/name=hisaab-bol
                '-o', 'jsonpath={.items[*].metadata.name}').split()
 if not pods:
     sys.exit(f'No running copy of the app in {NS}')
+
+
+if NS == traffic.NS:
+    traffic.start([10], 90)
 
 
 def seen():
@@ -82,15 +66,29 @@ report(counted == SENT, f'{SENT} requests sent, {counted:.0f} counted')
 
 dashboard = json.loads((pathlib.Path(__file__).parent.parent / 'app' / 'dashboard.json').read_text())
 empty = []
-for panel in dashboard['panels']:
+panels = [p for p in dashboard['panels'] if p['datasource']['type'] == 'prometheus']
+for panel in panels:
     for target in panel['targets']:
         query = target['expr'].replace('$namespace', NS).replace('$__rate_interval', '1m')
         values = [float(r['value'][1]) for r in ask(query)]
         if not values or any(math.isnan(v) for v in values):
-            empty.append(f'{panel["title"]}: {query}')
-report(not empty, f'{len(dashboard["panels"]) - len(empty)} of {len(dashboard["panels"])} panels have data')
-for line in empty:
-    print('      ', line)
+            empty.append((panel['title'], query))
+report(not empty, f'{len(panels) - len({title for title, _ in empty})} of {len(panels)} panels with numbers have data')
+for title, query in empty:
+    print(f'       {title}: {query}')
+if NS == traffic.NS:
+    traffic.stop()
+
+# Every copy writes one line when it starts, so that line must be there for each of them.
+started = f'sum by (pod) (count_over_time({{namespace="{NS}",container="app"}} |= "Hisaab Bolo running" [72h]))'
+
+
+def in_loki():
+    return {r['metric']['pod'] for r in ask_logs(started)} & set(pods)
+
+
+wait_for(lambda: in_loki() == set(pods), 30)
+report(in_loki() == set(pods), f'Loki has the logs of {len(in_loki())} of {len(pods)} copies')
 
 secret = json.loads(kubectl('-n', 'monitoring', 'get', 'secret', 'grafana-admin', '-o', 'json'))['data']
 login = base64.b64encode(b':'.join(base64.b64decode(secret[k]) for k in ('admin-user', 'admin-password'))).decode()
@@ -104,7 +102,8 @@ try:
         return json.loads(urllib.request.urlopen(request, timeout=15).read())
 
     report(grafana('/api/dashboards/uid/hisaab')['dashboard']['panels'] == dashboard['panels'], 'Grafana shows the dashboard of this folder')
-    report(grafana('/api/datasources/uid/prometheus/health')['status'] == 'OK', 'Grafana reaches Prometheus')
+    for name in ('Prometheus', 'Loki'):
+        report(grafana(f'/api/datasources/uid/{name.lower()}/health')['status'] == 'OK', f'Grafana reaches {name}')
 finally:
     tunnel.terminate()
 sys.exit(failed)

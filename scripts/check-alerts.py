@@ -5,34 +5,12 @@ Stops every copy of the app in hisaab-local (never another environment), measure
 until Slack has the message, starts the app again and waits for "Solved". Times count from the
 moment the app was stopped, or started.
 """
-import json
-import subprocess
 import sys
 import time
-import urllib.parse
+
+from cluster import deliveries, firing, kubectl, wait_for
 
 NS = 'hisaab-local'
-PROXY = '/api/v1/namespaces/monitoring/services/'
-
-
-def kubectl(*args):
-    return subprocess.run(['kubectl', '--context', 'kind-hisaab', *args], check=True, capture_output=True, text=True, timeout=60).stdout
-
-
-def deliveries():
-    """Messages handed over, and failed ones, since Alertmanager started."""
-    found = {'alertmanager_notifications_total': 0.0, 'alertmanager_notifications_failed_total': 0.0}
-    for line in kubectl('get', '--raw', PROXY + 'monitoring-alertmanager:http-web/proxy/metrics').splitlines():
-        name = line.split('{')[0]
-        if name in found and 'integration="slack"' in line:
-            found[name] += float(line.rsplit(' ', 1)[1])
-    sent, failed = found.values()
-    return sent - failed, failed
-
-
-def firing():
-    alerts = json.loads(kubectl('get', '--raw', PROXY + 'monitoring-alertmanager:http-web/proxy/api/v2/alerts?' + urllib.parse.urlencode({'active': 'true'})))
-    return {(a['labels']['alertname'], a['labels'].get('namespace')) for a in alerts}
 
 
 def down():
@@ -41,15 +19,6 @@ def down():
 
 def scale(copies):
     kubectl('-n', NS, 'scale', 'deployment/hisaab-bolo', f'--replicas={copies}')
-
-
-def wait_for(check, seconds):
-    start = time.time()
-    while time.time() - start < seconds:
-        if check():
-            return time.time() - start
-        time.sleep(1)
-    return None
 
 
 def report(took, text):

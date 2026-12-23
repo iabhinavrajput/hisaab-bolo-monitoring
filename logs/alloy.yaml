@@ -1,0 +1,60 @@
+# Alloy reads the logs of the app and its database and sends them to Loki.
+fullnameOverride: alloy
+crds: { create: false }
+configReloader: { enabled: false }
+controller:
+  type: deployment # one copy asks Kubernetes for the logs; with many machines: one on each
+  volumes: { extra: [{ name: tmp, emptyDir: { sizeLimit: 64Mi } }] } # how far it has read
+# The chart's own list would let it read every Secret on the cluster. It needs pods and their logs.
+rbac:
+  rules:
+    - { apiGroups: [""], resources: [pods, pods/log], verbs: [get, list, watch] }
+  clusterRules:
+    - { apiGroups: [""], resources: [namespaces], verbs: [get, list, watch] }
+alloy:
+  enableReporting: false
+  mounts: { extra: [{ name: tmp, mountPath: /tmp }] }
+  resources: { requests: { cpu: 20m, memory: 96Mi }, limits: { memory: 256Mi } }
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 473
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities: { drop: [ALL] }
+  configMap:
+    content: |
+      discovery.kubernetes "pods" {
+        role = "pod"
+        namespaces { names = ["hisaab-local", "dev", "staging", "production"] }
+      }
+
+      // Few labels, with few values each: Loki finds logs by label and reads the rest.
+      discovery.relabel "pods" {
+        targets = discovery.kubernetes.pods.targets
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          regex         = "app|postgres"
+          action        = "keep"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+      }
+
+      loki.source.kubernetes "pods" {
+        targets    = discovery.relabel.pods.output
+        forward_to = [loki.write.loki.receiver]
+      }
+
+      loki.write "loki" {
+        endpoint { url = "http://loki:3100/loki/api/v1/push" }
+      }
