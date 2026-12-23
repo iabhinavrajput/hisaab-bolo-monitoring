@@ -32,7 +32,8 @@ alertmanager:
             color: '{{ if eq .Status "resolved" }}good{{ else if eq .CommonLabels.severity "critical" }}danger{{ else }}warning{{ end }}'
             title: '{{ if eq .Status "resolved" }}Solved{{ else }}{{ .CommonLabels.severity | title }}{{ end }}: {{ .CommonLabels.alertname }} in {{ .CommonLabels.namespace }}'
             title_link: '{{ .CommonAnnotations.runbook_url }}'
-            text: '{{ range .Alerts }}{{ .Annotations.summary }}{{ "\n" }}{{ end }}What to do: {{ .CommonAnnotations.runbook_url }}'
+            # "Solved" must not repeat the problem as if it were still there
+            text: '{{ if eq .Status "resolved" }}{{ range .Alerts }}It is over. The alert lasted {{ .EndsAt.Sub .StartsAt }}.{{ "\n" }}{{ end }}{{ else }}{{ range .Alerts }}{{ .Annotations.summary }}{{ "\n" }}{{ end }}What to do: {{ .CommonAnnotations.runbook_url }}{{ end }}'
             footer: ''
 
 # The inside of Kubernetes itself (on EKS most of it is Amazon's job) and the machines.
